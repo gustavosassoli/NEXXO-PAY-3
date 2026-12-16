@@ -8,6 +8,7 @@
  */
 
 import { POLYGON_CHAIN_ID, getChain } from './chains';
+import { VITE_APP_URL } from '../config';
 
 export const REOWN_PROJECT_ID =
   (typeof import.meta !== 'undefined' && import.meta.env?.VITE_WALLETCONNECT_PROJECT_ID) ||
@@ -16,8 +17,8 @@ export const REOWN_PROJECT_ID =
 export const appKitMetadata = {
   name: 'NEXO PAY',
   description: 'Pague qualquer Pix com liquidação em criptoativos',
-  url: 'https://nexxopay.app',
-  icons: ['https://nexxopay.app/pwa-192x192.png'],
+  url: VITE_APP_URL,
+  icons: [`${VITE_APP_URL}/pwa-192x192.png`],
 };
 
 export const appKitThemeVariables = {

@@ -2,6 +2,12 @@
  * NEXO PAY - Configurações da aplicação.
  */
 
+// URL pública do frontend de produção (usada no SIWE message URI)
+// Default: https://nexxo-pay-3.vercel.app
+export const VITE_APP_URL =
+  (typeof import.meta !== 'undefined' && import.meta.env?.VITE_APP_URL) ||
+  'https://nexxo-pay-3.vercel.app';
+
 /**
  * Modo demonstração.
  * Quando false, remove:
@@ -42,11 +48,9 @@ export const BALANCE_MODE: 'mock' | 'chain' = 'chain';
 export const SHOW_DIAGNOSTICS: boolean = false;
 
 /**
- * Endereço da carteira de recebimento/liquidação da plataforma NEXXO na Polygon.
- * Configurável via VITE_PLATFORM_RECEIVING_ADDRESS.
+ * Habilita login social (e-mail/socials) no Reown AppKit.
+ * Mantido false no MVP: apenas conexão de carteira Web3.
+ * Para reativar no futuro, mude para true.
  */
-export const PLATFORM_RECEIVING_ADDRESS: `0x${string}` =
-  ((typeof import.meta !== 'undefined' &&
-    import.meta.env?.VITE_PLATFORM_RECEIVING_ADDRESS) as `0x${string}`) ||
-  '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
+export const ENABLE_SOCIAL_LOGIN = false;
 

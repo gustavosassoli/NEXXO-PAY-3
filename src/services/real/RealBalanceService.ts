@@ -3,9 +3,10 @@
  *
  * Somente leitura: lê balanceOf do token ERC-20 na Polygon via viem/RPC.
  * Nenhum método de escrita, assinatura ou aprovação é exposto.
+ * Fallback de RPC com retry (2x) e timeout (8s) — um RPC fora do ar não derruba a leitura de saldo.
  */
 
-import { createPublicClient, http, getAddress, parseAbi } from 'viem';
+import { createPublicClient, fallback, http, getAddress, parseAbi, type Transport } from 'viem';
 import { PaymentAsset } from '../../domain/payment/types';
 import { BalanceService } from '../types';
 import { getEnabledChains, POLYGON_CHAIN_ID } from '../../config/chains';
@@ -17,12 +18,21 @@ const erc20BalanceOfAbi = parseAbi([
   'function decimals() view returns (uint8)',
 ]);
 
+/**
+ * Cria transporte com fallback para múltiplos RPCs.
+ * retryCount: 2 (tenta 3 vezes no total), timeout: 8000ms por tentativa.
+ */
+function createFallbackTransport(rpcUrls: string[]): Transport {
+  const transports = rpcUrls.map(url => http(url, { retryCount: 2, timeout: 8_000 }));
+  return fallback(transports);
+}
+
 export class RealBalanceService implements BalanceService {
-  private client: any = null;
+  private client: ReturnType<typeof createPublicClient> | null = null;
   private currentAccount?: string;
   private cachedBalances = new Map<string, bigint>();
 
-  constructor(client?: any) {
+  constructor(client?: ReturnType<typeof createPublicClient>) {
     if (client) {
       this.client = client;
     }
@@ -34,7 +44,7 @@ export class RealBalanceService implements BalanceService {
     this.currentAccount = account;
   }
 
-  public setClient(client: any) {
+  public setClient(client: ReturnType<typeof createPublicClient>) {
     this.client = client;
   }
 
@@ -43,7 +53,7 @@ export class RealBalanceService implements BalanceService {
       const polygonChain =
         getEnabledChains().find((c) => c.id === POLYGON_CHAIN_ID) || getEnabledChains()[0];
       this.client = createPublicClient({
-        transport: http(polygonChain.rpcUrl),
+        transport: createFallbackTransport(polygonChain.rpcUrls),
       });
     }
     return this.client;
@@ -80,7 +90,7 @@ export class RealBalanceService implements BalanceService {
       this.cachedBalances.set(`${account}_${asset}`, balanceBigInt);
       return balanceBigInt;
     } catch (err) {
-      console.warn('[RealBalanceService] Erro de leitura on-chain (RPC):', err);
+      console.warn('[RealBalanceService] Erro de leitura on-chain (RPC fallback):', err);
       throw err;
     }
   }
@@ -102,4 +112,29 @@ export class RealBalanceService implements BalanceService {
     const decimals = assetConfig?.decimals ?? 6;
     return formatToken(balance, decimals, asset, 2, decimals);
   }
+}
+
+/**
+ * Factory para testes: cria RealBalanceService com transportes mockados.
+ * O primeiro falha, o segundo responde — validando o fallback.
+ */
+export function createTestBalanceService(
+  mockResponses: Map<string, bigint>
+): RealBalanceService {
+  let callCount = 0;
+  const mockTransport = {
+    async request({ method, params }: { method: string; params: unknown[] }) {
+      callCount++;
+      if (callCount === 1) {
+        // Primeira chamada falha
+        throw new Error('RPC simulado fora do ar');
+      }
+      // Segunda chamada em diante: retorna mock
+      const key = `${method}:${JSON.stringify(params)}`;
+      return mockResponses.get(key) ?? 1000000n; // 1 USDC default
+    },
+  } as unknown as Transport;
+
+  const client = createPublicClient({ transport: mockTransport });
+  return new RealBalanceService(client);
 }

@@ -59,6 +59,34 @@ export default defineConfig(() => {
         '@': fileURLToPath(new URL('.', import.meta.url)),
       },
     },
+    build: {
+      // manualChunks: separa vendors pesados em chunks próprios
+      // Rolldown/Vite 8 espera uma função (id, moduleInfo) => string | void
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            // React + Router (core do app)
+            if (id.includes('node_modules/react') || id.includes('node_modules/react-dom') || id.includes('node_modules/react-router')) {
+              return 'vendor-react';
+            }
+            // Wagmi + Viem + TanStack Query (Web3)
+            if (id.includes('node_modules/wagmi') || id.includes('node_modules/viem') || id.includes('node_modules/@tanstack/react-query')) {
+              return 'vendor-wagmi';
+            }
+            // Reown AppKit (carteiras)
+            if (id.includes('node_modules/@reown/appkit')) {
+              return 'vendor-reown';
+            }
+            // UI/Utils diversos (qrcode, jsqr, zod, jose, etc.)
+            if (id.includes('node_modules/qrcode') || id.includes('node_modules/jsqr') || id.includes('node_modules/zod') || id.includes('node_modules/jose')) {
+              return 'vendor-ui';
+            }
+          },
+        },
+      },
+      // Aumenta o limite de aviso de chunk (padrão 500kb)
+      chunkSizeWarningLimit: 1000,
+    },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.

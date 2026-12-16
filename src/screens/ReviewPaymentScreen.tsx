@@ -12,7 +12,7 @@ import { useWallet } from '../context/WalletContext';
 import { useToast } from '../components/Toast';
 import { CoinType } from '../components/Coin';
 import { getAsset } from '../config/assets';
-import { PLATFORM_RECEIVING_ADDRESS, SERVICES_MODE } from '../config';
+import { SERVICES_MODE } from '../config';
 import { POLYGON_CHAIN_ID } from '../config/chains';
 import { getFriendlyWalletErrorMessage } from '../lib/wallet';
 
@@ -95,7 +95,6 @@ export const ReviewPaymentScreen: React.FC<ReviewPaymentScreenProps> = ({ now })
     balanceError,
     isBalanceStale,
     openWalletSheet,
-    transferToken,
   } = useWallet();
 
   const isInsufficient = isConnected && !isWrongNetwork && !balanceError && currentAssetConfig.isInsufficientBalance;
@@ -115,34 +114,24 @@ export const ReviewPaymentScreen: React.FC<ReviewPaymentScreenProps> = ({ now })
       return;
     }
     if (isConfirming || currentAssetConfig.isInsufficientBalance) return;
+
+    // Em modo real, o pagamento é delegado ao backend após assinatura EIP-712 separada.
+    // O front NUNCA envia transações on-chain diretamente.
+    if (SERVICES_MODE === 'real') {
+      showToast('Pagamento real ainda não implementado');
+      return;
+    }
+
     setIsConfirming(true);
 
     try {
-      let txHash: `0x${string}` | undefined = undefined;
-
-      // Executa a transferência on-chain na Polygon quando em modo real ou quando carteira autoriza
-      if (selectedAsset === 'USDC' && currentQuote) {
-        const usdcAsset = getAsset('USDC');
-        const usdcContract = usdcAsset?.addresses[POLYGON_CHAIN_ID];
-
-        if (SERVICES_MODE === 'real' && usdcContract) {
-          showToast('Solicitando autorização de débito na carteira...');
-          txHash = await transferToken({
-            tokenAddress: usdcContract as `0x${string}`,
-            to: PLATFORM_RECEIVING_ADDRESS,
-            amountUnits: currentQuote.totalUnits,
-          });
-          showToast('Transferência on-chain confirmada!');
-        }
-      }
-
       if (intervalRef.current) {
         clearInterval(intervalRef.current);
       }
-      await confirmPayment(txHash);
+      await confirmPayment();
       navigate('/pagar/processando');
     } catch (err: unknown) {
-      console.warn('[ReviewPaymentScreen] Operação cancelada ou falha on-chain:', err);
+      console.warn('[ReviewPaymentScreen] Operação cancelada ou falha:', err);
       setIsConfirming(false);
       showToast(getFriendlyWalletErrorMessage(err));
     }

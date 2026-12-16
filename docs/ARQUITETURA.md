@@ -1,6 +1,6 @@
-# NEXO PAY — Arquitetura de Pagamentos (Etapa W6)
+# NEXO PAY — Arquitetura de Pagamentos (Etapa W7.5)
 
-Documento técnico de arquitetura para desacoplamento de domínio, eliminação de ponto flutuante financeiro, injeção de serviços e integração de provedores reais (Web3, Backend e Pix).
+Documento técnico de arquitetura para desacoplamento de domínio, eliminação de ponto flutuante financeiro, injeção de serviços, integração de provedores reais (Web3, Backend e Pix) e hardening de segurança.
 
 ---
 
@@ -24,31 +24,31 @@ A máquina de estados modela o ciclo de vida rigoroso de uma transição de paga
                │ (45s expira)
                ├─────────────────────────────┐
                ▼                             ▼
-     ┌──────────────────┐               ┌─────────┐
-     │ AWAITING_CRYPTO  │               │ EXPIRED*│
-     └─────────┬────────┘               └─────────┘
+       ┌──────────────────┐               ┌─────────┐
+       │ AWAITING_CRYPTO  │               │ EXPIRED*│
+       └─────────┬────────┘               └─────────┘
                │
                ▼
-     ┌──────────────────┐
-     │ CRYPTO_CONFIRMED │
-     └─────────┬────────┘
+       ┌──────────────────┐
+       │ CRYPTO_CONFIRMED │
+       └─────────┬────────┘
                │
                ├─────────────────────────────┐
                ▼                             ▼
-        ┌─────────────┐                ┌───────────┐
-        │ PAYING_PIX  │                │ REFUNDING │
-        └──────┬──────┘                └─────┬─────┘
+            ┌─────────────┐                ┌───────────┐
+            │ PAYING_PIX  │                │ REFUNDING │
+            └──────┬──────┘                └─────┬─────┘
                │                             │
        ┌───────┴───────┐              ┌──────┴──────┐
        ▼               ▼              ▼             ▼
- ┌───────────┐  ┌─────────────┐ ┌───────────┐ ┌─────────┐
- │ COMPLETED*│  │ PIX_PENDING │ │ REFUNDED* │ │ FAILED* │
- └───────────┘  └──────┬──────┘ └───────────┘ └─────────┘
-                       │              ▲
-                       └──────────────┘ (apenas em falha confirmada)
+┌───────────┐  ┌─────────────┐ ┌───────────┐ ┌─────────┐
+│ COMPLETED*│  │ PIX_PENDING │ │ REFUNDED* │ │ FAILED* │
+└───────────┘  └──────┬──────┘ └───────────┘ └─────────┘
+                      │              ▲
+                      └──────────────┘ (apenas em falha confirmada)
+```
 
 (*) Estados terminais / finais (sem transições de saída).
-```
 
 ### Regras de Transição e Invariantes Críticas
 
@@ -67,6 +67,7 @@ A máquina de estados modela o ciclo de vida rigoroso de uma transição de paga
 | **FAILED** | *(Terminal)* | Erro irrecuperável antes do débito de ativos. |
 
 ### Regra de Segurança Inegociável (Anti-Duplo Gasto)
+
 > **`REFUNDING` só é atingível após confirmação definitiva de falha na liquidação do Pix.**  
 > Se a comunicação com a API do PSP ou SPI/Banco Central sofrer timeout, interrupção ou resposta ambígua, o sistema transiciona **obrigatoriamente para `PIX_PENDING`**, jamais para `REFUNDING`.  
 > *Motivo financeiro:* Um estorno antecipado enquanto o Pix ainda pode ser liquidado geraria duplicidade de perda patrimonial para o protocolo.
@@ -135,6 +136,7 @@ export interface ServicesContainer {
 ## 4. Guia de Migração: Mock para Produção Real
 
 Para alternar a aplicação do modo mock para o modo de produção, altere em `src/config.ts`:
+
 ```typescript
 export const SERVICES_MODE: 'mock' | 'real' = 'real';
 ```
@@ -172,7 +174,7 @@ Em `src/services/index.tsx`, plugue as implementações de infraestrutura:
    - **Biblioteca recomendada:** `viem` + `wagmi` ou `@solana/web3.js` dependendo da rede alvo.
    - **Métodos:**
      - `getBalance(asset)`: consulta `balanceOf(userAddress)` diretamente do smart contract ERC-20 (USDT/USDC) ou saldo de ETH (`getBalance`).
-     - No momento do `confirm()`, aciona `walletClient.sendTransaction()` ou `writeContract({ functionName: 'transfer' })`.
+     - No momento do `confirm()`, aciona `walletClient.sendTransaction()` ou `writeContract({ functionName: 'transfer' })` **após** assinatura EIP-712 do usuário com valor explícito.
 
 2. **Cotação em Tempo Real (`RealQuoteService`):**
    - **Localização:** Criar `src/services/real/RealQuoteService.ts`.
@@ -264,3 +266,130 @@ No fluxo de conversão Pix para cripto, a experiência do usuário elimina a bar
 5. **Polled Balance Sync:**
    - O saldo do ativo ativo é sincronizado automaticamente a cada 30 segundos, ao reconectar, e em eventos de foco da janela (`focus`) e retorno de visibilidade (`visibilitychange`).
 
+---
+
+## 6. Hardening de Segurança (Etapa W7.5)
+
+### 6.1 Autenticação SIWE (Sign-In with Ethereum)
+- **Challenge:** Gera mensagem SIWE (EIP-4361) com nonce aleatório (128 bits), válida por 5 minutos. Armazena `nonce`, `address` (checksum), `message_hash (sha256)`, `expires_at` em `auth_nonces`.
+- **Verify:** Consome nonce atomicamente (`UPDATE ... WHERE consumed_at IS NULL AND expires_at > now() RETURNING *`). Valida todos os campos SIWE (domínio, URI, chainId, statement, versão, issuedAt ≤ now, expirationTime > now). Verifica assinatura via `viem.verifyMessage`. Cria/recupera usuário e carteira em transação única. Emite JWT HS256 (30 min, `iss: nexxo-pay`, `aud: nexxo-pay-frontend`, `jti` único, claims `sub` + `wallet`). Loga em `auth_audit`.
+
+### 6.2 Validação de JWT (`api/_lib/session.ts`)
+- `jwtVerify` com validação obrigatória de `issuer` e `audience`.
+- Tratamento específico de erros `jose`:
+  - `JWTExpired` / `ERR_JWT_EXPIRED` → "Token expirado."
+  - `JWTClaimValidationFailed` (aud) → "Audience inválida."
+  - `JWTClaimValidationFailed` (iss) → "Issuer inválido."
+  - `JWSSignatureVerificationFailed` / `ERR_JWS_SIGNATURE_VERIFICATION_FAILED` → "Assinatura do token inválida."
+  - `alg: none` → "Algoritmo não permitido."
+  - Claims obrigatórias ausentes (`sub`, `wallet`) → "Sessão inválida: claims obrigatórias ausentes."
+
+### 6.3 Rate Limiting (`api/_lib/rateLimit.ts`)
+- Sliding window com janela fixa em PostgreSQL (`rate_limits` table).
+- Chave: `{prefix}:{identifier}` (ex: `auth:192.168.1.1`).
+- Limpeza automática de janelas antigas via CTE.
+- Headers de resposta: `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`, `Retry-After` (quando 429).
+
+### 6.4 Testes de Segurança (Vitest + In-Memory DB)
+- **Mock completo** de `@neondatabase/serverless` via `vi.mock` roteando para `InMemoryDB` (`api/_lib/test-db.ts`).
+- **Cobertura:** auth challenge/verify (replay, domínio errado, nonce expirado, assinatura inválida, consumo concorrente), JWT (expirado, aud/iss errada, assinatura adulterada, alg:none, claims), rate limit (dentro do limite, bloqueio, por IP, reset de janela).
+- **Script smoke** (`scripts/auth-smoke.ts`): fluxo E2E contra servidor real — conta local → challenge → assinatura → verify → JWT → GET /api/me/overview.
+
+### 6.5 RPC Fallback Resiliente (`src/config/wagmi.ts`)
+- 3 endpoints Polygon: `VITE_POLYGON_RPC_URL`, `https://polygon-rpc.com`, `https://rpc.ankr.com/polygon`.
+- `http()` com `retryCount: 2`, `timeout: 8000ms` cada.
+- `fallback([transport1, transport2, transport3])` — um RPC fora do ar não derruba a leitura de saldo.
+
+### 6.6 Code Splitting e Bundle Size (Vite 8 + Rolldown)
+- `manualChunks` separa vendors pesados:
+  - `vendor-react`: React + ReactDOM + Router (~258 kB → 82 kB gzip)
+  - `vendor-wagmi`: Wagmi + Viem + TanStack Query (~748 kB → 203 kB gzip)
+  - `vendor-reown`: Reown AppKit (~2.05 MB → 546 kB gzip) — **carregado sob demanda** via `React.lazy`
+  - `vendor-ui`: qrcode, jsqr, zod, jose (~152 kB → 56 kB gzip)
+- Entry chunk principal reduzido de ~800 kB para ~102 kB (gzip 24 kB) — **redução de ~87%**.
+- `React.lazy` + `Suspense` nas telas: Wallet, ReceiveCrypto, Activity, Profile, Settings, Reader, Swap.
+
+### 6.7 Migrações Idempotentes (`db/migrations/`)
+- `0001_init_schema.sql` e `0002_add_indexes_and_constraints.sql` usam `IF NOT EXISTS`, `ON CONFLICT DO NOTHING`, `DO $$ BEGIN ... EXCEPTION WHEN duplicate_table THEN NULL; END $$`.
+- Podem ser executadas múltiplas vezes sem erro (validado em CI/local).
+- Registro em tabela `schema_migrations (version, applied_at)` evita reaplicação acidental.
+
+### 6.8 Remoção de Código Inseguro / Hardhat
+- **Removido:** todos endereços Hardhat (`0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266`, `0x70997970C51812dc3A010C7d01b50e0d17dc79C8`, etc.) do frontend.
+- **Removido:** `sendTransaction`, `writeContract`, `transferToken`, `signMessage` de componentes React.
+- **Frontend:** Apenas `readContract` (`balanceOf`), conexão de carteira (Wagmi/Reown), assinatura SIWE para autenticação.
+- **Backend:** Não expõe chaves, não executa transações, apenas valida assinaturas e emite JWT.
+
+---
+
+## 7. Estrutura de Pastas (Resumo)
+
+```
+NEXXO-PAY/
+├── api/
+│   ├── auth/
+│   │   ├── challenge.ts      # POST /api/auth/challenge
+│   │   └── verify.ts         # POST /api/auth/verify
+│   ├── me/
+│   │   └── overview.ts       # GET /api/me/overview
+│   ├── _lib/
+│   │   ├── db.ts             # sql template tag (neon)
+│   │   ├── http.ts           # json/badRequest/unauthorized helpers
+│   │   ├── handler.ts        # withErrorHandler wrapper
+│   │   ├── rateLimit.ts      # checkRateLimit + configs
+│   │   ├── session.ts        # createSession + requireSession (JWT)
+│   │   └── test-db.ts        # InMemoryDB para testes
+│   └── __tests__/
+│       ├── setup.ts          # vi.mock + test utils
+│       ├── auth-challenge.test.ts
+│       ├── auth-verify.test.ts
+│       ├── jwt.test.ts
+│       └── rate-limit.test.ts
+├── db/
+│   ├── schema.sql            # Schema completo (tabelas, índices, constraints)
+│   └── migrations/
+│       ├── 0001_init_schema.sql
+│       └── 0002_add_indexes_and_constraints.sql
+├── scripts/
+│   ├── migrate.ts            # Runner de migrações idempotentes
+│   └── auth-smoke.ts         # E2E auth flow test
+├── src/
+│   ├── components/           # React components (LazyScreenFallback, etc.)
+│   ├── config/
+│   │   ├── assets.ts         # Registro de ativos (USDC, USDT, ETH)
+│   │   ├── chains.ts         # Registro de redes (Polygon, etc.)
+│   │   └── wagmi.ts          # Cliente Wagmi com RPC fallback
+│   ├── domain/payment/       # Tipos e máquina de estados
+│   ├── services/
+│   │   ├── types.ts          # Contratos (QuoteService, BalanceService, etc.)
+│   │   ├── real/
+│   │   │   └── RealBalanceService.ts  # Leitura on-chain via viem
+│   │   └── index.tsx         # ServicesContext + injeção mock/real
+│   └── lib/money.ts          # formatação centavos/BigInt
+├── docs/
+│   ├── BACKEND.md            # Rotas, limites, modelo de sessão
+│   ├── SECURITY.md           # Modelo de ameaças, regras, checklist
+│   └── ARQUITETURA.md        # Este documento
+├── .github/workflows/ci.yml  # CI: npm ci, lint, test, build (Node 22)
+├── package.json              # Apenas package-lock.json comitado
+├── tsconfig.json             # TypeScript config (isolatedModules, etc.)
+├── vite.config.ts            # Vite + manualChunks + PWA + @tailwindcss/vite
+└── vitest.config.ts          # Vitest config (globals, setupFiles, etc.)
+```
+
+---
+
+## 8. Decisões Arquiteturais Registradas (ADR Log)
+
+| ADR | Data | Decisão |
+|-----|------|---------|
+| ADR-001 | 2025-01 | Zero float: BRL em centavos (int), cripto em BigInt atômico |
+| ADR-002 | 2025-01 | SIWE (EIP-4361) para autenticação, JWT HS256 30min para sessão |
+| ADR-003 | 2025-01 | Rate limiting sliding window em PostgreSQL |
+| ADR-004 | 2025-01 | InMemoryDB + vi.mock para testes de API (sem Neon real no CI) |
+| ADR-005 | 2025-01 | RPC fallback 3 endpoints Polygon com retry/timeout |
+| ADR-006 | 2025-01 | Code splitting manualChunks + React.lazy para redução de bundle |
+| ADR-007 | 2025-01 | Migrações idempotentes com registro em schema_migrations |
+| ADR-008 | 2025-01 | Remoção total de Hardhat/escrita do frontend; apenas leitura + SIWE |
+| ADR-009 | 2025-01 | Apenas package-lock.json; bun.lock removido; npm ci no CI |
+| ADR-010 | 2025-01 | SECURITY.md com modelo de ameaças, regras e checklist pré-produção |

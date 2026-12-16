@@ -9,4 +9,4 @@ export const json = (body: unknown, status = 200): Response =>
 
 export const badRequest = (message: string): Response => json({ error: message }, 400);
 
-export const unauthorized = (): Response => json({ error: 'Sessão inválida ou expirada.' }, 401);
+export const unauthorized = (message = 'Sessão inválida ou expirada.'): Response => json({ error: message }, 401);

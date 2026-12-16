@@ -10,8 +10,7 @@ import React, {
   useCallback,
   useRef,
 } from 'react';
-import { useAccount, useConnect, useDisconnect, useSwitchChain, useWriteContract } from 'wagmi';
-import { parseAbi } from 'viem';
+import { useAccount, useConnect, useDisconnect, useSwitchChain } from 'wagmi';
 import { POLYGON_CHAIN_ID, getChain } from '../config/chains';
 import { appKit } from '../config/wagmi';
 import { RealBalanceService } from '../services/real/RealBalanceService';
@@ -19,10 +18,6 @@ import { normalizeAddress } from '../lib/wallet';
 import { BALANCE_MODE } from '../config';
 import { useToast } from '../components/Toast';
 import { strings } from '../strings';
-
-const erc20TransferAbi = parseAbi([
-  'function transfer(address to, uint256 amount) returns (bool)',
-]);
 
 interface WalletContextType {
   address: string | undefined;
@@ -45,11 +40,6 @@ interface WalletContextType {
   balanceError: string | null;
   isBalanceStale: boolean;
   refreshBalance: () => Promise<void>;
-  transferToken: (args: {
-    tokenAddress: `0x${string}`;
-    to: `0x${string}`;
-    amountUnits: bigint;
-  }) => Promise<`0x${string}`>;
   realBalanceService: RealBalanceService;
 }
 
@@ -60,7 +50,6 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const { connectors, connectAsync } = useConnect();
   const { disconnectAsync } = useDisconnect();
   const { switchChainAsync } = useSwitchChain();
-  const { writeContractAsync } = useWriteContract();
   const { showToast } = useToast();
 
   const [isWalletSheetOpen, setIsWalletSheetOpen] = useState(false);
@@ -203,28 +192,6 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     await refreshBalance();
   }, [switchChainAsync, refreshBalance]);
 
-  // Transfere tokens ERC-20 on-chain (ex: USDC na Polygon)
-  const transferToken = useCallback(
-    async ({
-      tokenAddress,
-      to,
-      amountUnits,
-    }: {
-      tokenAddress: `0x${string}`;
-      to: `0x${string}`;
-      amountUnits: bigint;
-    }): Promise<`0x${string}`> => {
-      const hash = await writeContractAsync({
-        address: tokenAddress,
-        abi: erc20TransferAbi,
-        functionName: 'transfer',
-        args: [to, amountUnits],
-      });
-      return hash;
-    },
-    [writeContractAsync]
-  );
-
   return (
     <WalletContext.Provider
       value={{
@@ -248,7 +215,6 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         balanceError,
         isBalanceStale,
         refreshBalance,
-        transferToken,
         realBalanceService: realBalanceServiceRef.current!,
       }}
     >

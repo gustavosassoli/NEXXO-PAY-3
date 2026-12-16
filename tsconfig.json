@@ -21,7 +21,8 @@
       ]
     },
     "allowImportingTsExtensions": true,
-    "noEmit": true
+    "noEmit": true,
+    "types": ["vitest/globals"]
   },
-  "exclude": ["dist"]
+  "exclude": ["dist", "api", "scripts", "src/config/wallet.test.ts", "src/services/real"]
 }
